@@ -6,7 +6,7 @@
 
 pkgname=fate-editor-bin
 _pkgname=fate-editor
-pkgver=1.15.0
+pkgver=1.16.1
 pkgrel=1
 pkgdesc='Text and code editor with tabs, split view, diffs and a live Markdown preview with KaTeX and Mermaid'
 arch=('x86_64')
@@ -31,7 +31,7 @@ options=('!strip' '!debug')
 source=("FATE-${pkgver}-amd64.deb::${url}/releases/download/v${pkgver}/FATE-${pkgver}-amd64.deb"
         "LICENSE-${pkgver}::https://raw.githubusercontent.com/VagueDustin/FATE/v${pkgver}/LICENSE")
 noextract=("FATE-${pkgver}-amd64.deb")
-sha256sums=('e9d18c67824d7f3603ad23a5617f4698119ae17115c0cb827e9d7ab99ddd21f1'
+sha256sums=('9c09a7591aeb555b2ad6ddb091d2e8b0e3a08477591c7e5f30ec80aaaca3ab71'
             '0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0')
 
 prepare() {
