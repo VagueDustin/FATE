@@ -2,6 +2,10 @@
 
 What changed in each FATE release, newest first. Downloads and the same notes are on the [Releases page](https://github.com/VagueDustin/FATE/releases).
 
+## v1.16.1
+- **[Bugfix]** **Windows: Discord no longer says you're playing FATE.** Discord recognises a game by the end of a running program's path, and FATE, an action RPG from 2005, is on its list as `fate\fate.exe`. The editor installed to `C:\Program Files\VagueDustin Enterprises\FATE\FATE.exe`, so whenever it was open, Discord showed you playing that game. FATE now installs to `...\VagueDustin Enterprises\FATE Editor`, and this update moves an install from the old folder there by itself, with your settings, file associations and Start-menu and desktop shortcuts. If FATE was pinned to your taskbar, you may need to pin it again. An install in a folder you chose yourself stays where it is.
+- **[Security]** **Electron 44.9.1 and DOMPurify 3.4.17.** Electron stops trusting the compromised eMudhra intermediate certificates ([GHSA-jr5w-w6x2-84p9](https://github.com/electron/electron/security/advisories/GHSA-jr5w-w6x2-84p9)). DOMPurify, which cleans every document before it is shown, hardens several edge cases. Also fast-uri 3.1.9, and undici and follow-redirects updates in the build toolchain.
+
 ## v1.16.0
 - **[New]** **Open text files up to 500 MB.** The limit was 25 MB, so big logs and report exports were refused with "File too large". A 500 MB file now opens in a few seconds, and typing, scrolling and saving stay quick. A file that large is too big for crash recovery, and its tab says so: save often.
 - **[Security]** **Turning Automatic updates off now turns them off.** With the setting off, FATE still checked GitHub at every launch, downloaded the update and installed it when you quit. Turning it off now also stops an update that was already downloaded from installing.
