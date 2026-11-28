@@ -1,10 +1,32 @@
 !include LogicLib.nsh
 !include FileFunc.nsh
 
+# ── The default install folder, and why it is not "FATE" ───────────────────────────────────────
+#
+# Discord shows a game as your activity when a running program's path ends in an executable from
+# its detectable-games list (https://discord.com/api/v9/applications/detectable). FATE, the 2005
+# action RPG, is listed there as `fate/fate.exe`. 1.11.0 through 1.16.x installed to
+# ...\VagueDustin Enterprises\FATE\FATE.exe, which matches it exactly, so Discord showed everyone
+# with the editor open as "Playing FATE" (long after Rich Presence was removed in 1.13.3). The
+# other fate.exe entries are "fate the cursed king", "fate undiscovered realms" and "fate the
+# traitor soul"; any other folder name is clear. test/windows-install-dir.test.mjs checks the
+# default against all four.
+#
+# The new name must still contain "FATE". electron-builder's instFilesPre appends \FATE (its
+# APP_FILENAME, from executableName) to any chosen folder that doesn't, which would rebuild the
+# exact path Discord matches. The same rule means a user who picks a folder without "FATE" in it
+# still ends up in <their folder>\FATE and is detected; that suffix comes from electron-builder's
+# template, which this file can't change.
+#
+# Installs still in the old default folder move on their next upgrade; see customInit.
+!define FATE_INSTALL_DIR "$PROGRAMFILES64\VagueDustin Enterprises\FATE Editor"
+!define FATE_DISCORD_DIR "$PROGRAMFILES64\VagueDustin Enterprises\FATE"
+
 # ── 1.11.0: the product was renamed and rehomed ────────────────────────────────────────────────
 #
 #   productName   "FATE - Markdown Viewer"  →  "FATE - Formatted Article & Text Editor"
 #   install dir   (wherever 1.x lived)      →  $PROGRAMFILES64\VagueDustin Enterprises\FATE
+#                                               (FATE Editor since the Discord fix above)
 #
 # preInit runs before electron-builder reads the remembered InstallLocation, which is exactly the
 # window needed to (a) silently remove the old-name install so two FATEs never coexist, and
@@ -60,10 +82,43 @@
   ; every single upgrade (allowToChangeInstallationDirectory is on, so that choice is theirs).
   ${If} $R0 == ""
   ${OrIf} $R2 == "1"
-    WriteRegExpandStr HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation "$PROGRAMFILES64\VagueDustin Enterprises\FATE"
-    WriteRegExpandStr HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation "$PROGRAMFILES64\VagueDustin Enterprises\FATE"
+    WriteRegExpandStr HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation "${FATE_INSTALL_DIR}"
+    WriteRegExpandStr HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation "${FATE_INSTALL_DIR}"
   ${EndIf}
 !endif
+!macroend
+
+# ── Moving installs out of the folder Discord detects ───────────────────────────────────────────
+#
+# customInit runs in .onInit right after initMultiUser has copied the remembered InstallLocation
+# (and any /D=) into $INSTDIR, and before the directory page shows it. An install still in the
+# 1.11.0 to 1.16.x default gets the new default as its destination here. That is all it takes:
+#
+#   * The previous version is removed from where it really is. electron-builder's
+#     uninstallOldVersion reads InstallLocation from the registry itself, not $INSTDIR, and runs
+#     the old uninstaller against that folder, which deletes it. This is why the move lives here
+#     and not in preInit: rewriting InstallLocation there would aim the old uninstaller at the new,
+#     empty folder and leave the old FATE.exe (and the Discord match) behind.
+#   * The new files, shortcuts, InstallLocation and machine-wide registration all follow $INSTDIR.
+#     Because the exe path changes, the shortcuts are recreated rather than kept (keepShortcuts
+#     needs the new FATE.exe to exist already), and the old uninstaller runs
+#     WinShell::UninstShortcut on its Start-menu shortcut, so expect to re-pin FATE to the taskbar
+#     once.
+#   * The per-user registration (ensureWindowsRegistration in electron/main.cjs) still names the
+#     old path until FATE next starts. Its stamp includes process.execPath, so that first start
+#     rewrites it; the updater relaunches FATE straight after installing, and so does the finish
+#     page's "Run" box.
+#
+# Only the exact old default moves. A folder the user chose (here, or with /D=) stays theirs, as
+# preInit already promises, even if it happens to be called FATE too.
+!macro customInit
+  Push $R0
+  !insertmacro GetDParameter $R0
+  ${If} $R0 == ""
+  ${AndIf} $INSTDIR == "${FATE_DISCORD_DIR}"
+    StrCpy $INSTDIR "${FATE_INSTALL_DIR}"
+  ${EndIf}
+  Pop $R0
 !macroend
 
 # ── Code-file registration ──────────────────────────────────────────────────────────────────────
