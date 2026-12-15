@@ -108,7 +108,7 @@ test('a release is uploaded, replaces the old package, publishes immediately and
   assert.equal(form.get('client_secret'), ENV.PARTNER_CENTER_CLIENT_SECRET);
 
   for (const c of store.calls.slice(1)) {
-    if (c.url.startsWith('https://blob.test')) {
+    if (new URL(c.url).host === 'blob.test') {
       // The SAS URL carries its own authorization; the bearer token never goes to blob storage.
       assert.equal(c.url, UPLOAD_URL);
       assert.equal(c.init.headers['x-ms-blob-type'], 'BlockBlob');
