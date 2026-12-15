@@ -240,7 +240,8 @@ test('versions compare numerically, with the fourth part defaulting to 0', () =>
 });
 
 test('the store job: release tags only, no prereleases, no npm, secrets only there', () => {
-  const wf = readFileSync(join(root, '.github', 'workflows', 'build-windows.yml'), 'utf8');
+  // A Windows checkout has CRLF line endings.
+  const wf = readFileSync(join(root, '.github', 'workflows', 'build-windows.yml'), 'utf8').replace(/\r\n/g, '\n');
   const start = wf.indexOf('\n  store:\n');
   assert.ok(start > 0, 'build-windows.yml has a store job');
   const job = wf.slice(start);
