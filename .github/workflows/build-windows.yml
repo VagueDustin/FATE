@@ -8,7 +8,16 @@
 #              what existing installs update from, and the blockmap lets them download only the
 #              blocks that changed (differential updates need it on both the old and the new
 #              release, so they start from the release after the first one that carries it).
-#   artifact   everything on the run, the .appx for the Store submission (Partner Center)
+#   store      submits the .appx to the Microsoft Store (Partner Center submission API), once the
+#              installer is on the release. Release versions only, never a prerelease. The only job
+#              that sees the Partner Center secrets, and it runs nothing but checkout,
+#              download-artifact, zip and scripts/store-submit.mjs (plain Node, no packages). The
+#              submission publishes as soon as Microsoft certifies it, usually within three days.
+#              Without the secrets (scripts/setup-msstore-credentials.ps1) it is skipped with a
+#              notice. It stops, sending nothing, while an earlier submission is still in
+#              certification or a draft is open in Partner Center: let it finish or delete it, then
+#              re-run the job.
+#   artifact   everything on the run, including the .appx
 #
 # The maintainer's part is
 #     gh release create vX.Y.Z --title ... --notes ...
@@ -60,6 +69,11 @@ on:
         type: string
       force:
         description: 'Replace the installer, blockmap and latest.yml already on that release'
+        required: false
+        default: false
+        type: boolean
+      store:
+        description: 'Also submit the .appx to the Microsoft Store (a run from a release tag only)'
         required: false
         default: false
         type: boolean
@@ -247,3 +261,67 @@ jobs:
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "${CLOBBER[@]}" dist/latest.yml
           echo "Release assets now:"
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'
+
+  # ── Microsoft Store: the only job with the Partner Center secrets. No npm, no third-party actions.
+  # A tag push submits every release version; a Run workflow from a tag submits only with `store`.
+  store:
+    name: Submit to the Microsoft Store
+    needs: [build, publish]
+    if: needs.build.outputs.release_tag != '' && !contains(needs.build.outputs.release_tag, '-') && (github.event_name == 'push' || inputs.store)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    concurrency:
+      group: build-windows-store
+      cancel-in-progress: false
+    env:
+      HAS_CREDENTIALS: ${{ secrets.PARTNER_CENTER_TENANT_ID != '' && secrets.PARTNER_CENTER_CLIENT_ID != '' && secrets.PARTNER_CENTER_CLIENT_SECRET != '' && secrets.MSSTORE_APP_ID != '' }}
+    steps:
+      - name: Check for the Partner Center credentials
+        id: creds
+        run: |
+          if [ "$HAS_CREDENTIALS" = true ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The Partner Center secrets are not all set, so the .appx was not submitted to the Microsoft Store. Store them with scripts/setup-msstore-credentials.ps1, or upload the .appx from this run in Partner Center."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.creds.outputs.ok == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/store-submit.mjs
+          sparse-checkout-cone-mode: false
+
+      - if: steps.creds.outputs.ok == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: dist
+
+      # Partner Center takes the packages as a zip; the .appx is already compressed, so it is stored.
+      - name: Zip the package
+        if: steps.creds.outputs.ok == 'true'
+        id: zip
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          APPX="FATE-Setup-$VERSION.appx"
+          test -f "dist/$APPX"
+          (cd dist && zip -0 "$RUNNER_TEMP/store-upload.zip" "$APPX")
+          ls -la "$RUNNER_TEMP/store-upload.zip"
+          echo "appx=$APPX" >> "$GITHUB_OUTPUT"
+
+      - name: Submit to the Microsoft Store
+        if: steps.creds.outputs.ok == 'true'
+        env:
+          PARTNER_CENTER_TENANT_ID: ${{ secrets.PARTNER_CENTER_TENANT_ID }}
+          PARTNER_CENTER_CLIENT_ID: ${{ secrets.PARTNER_CENTER_CLIENT_ID }}
+          PARTNER_CENTER_CLIENT_SECRET: ${{ secrets.PARTNER_CENTER_CLIENT_SECRET }}
+          MSSTORE_APP_ID: ${{ secrets.MSSTORE_APP_ID }}
+          VERSION: ${{ needs.build.outputs.version }}
+          APPX: ${{ steps.zip.outputs.appx }}
+        run: node scripts/store-submit.mjs "$RUNNER_TEMP/store-upload.zip" "$APPX"

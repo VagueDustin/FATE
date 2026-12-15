@@ -64,6 +64,7 @@ npm run electron:dev      # Vite and Electron together, with hot reload
 | `node scripts/write-snap-desktop.mjs` | regenerate `snap/gui/` (desktop entry and icon) for the snap build from package.json |
 | `bash scripts/setup-signing-key.sh` | **maintainer, once:** create the package-signing key and store it as the `FATE_GPG_PRIVATE_KEY` secret (a later key change is a rotation: SECURITY.md → Package signing key) |
 | `powershell -File scripts/setup-snap-store-token.ps1` | **maintainer, once:** create the Snap Store upload token for `fate` and store it as the `SNAPCRAFT_STORE_CREDENTIALS` secret |
+| `powershell -File scripts/setup-msstore-credentials.ps1` | **maintainer, once:** store the Partner Center credentials (Microsoft Entra application, Manager role) as secrets, so each release is submitted to the Microsoft Store |
 
 To run a development copy beside an installed FATE without sharing settings, set the
 `FATE_USER_DATA` environment variable to a separate folder. It gets its own profile and its own
@@ -110,7 +111,8 @@ Say in the PR what you tried. "Built it and clicked through it on Windows 11" is
 - `build/`: generated output and gitignored, with a few tracked exceptions (below).
 - `test/`: the unit tests (`npm test`), including the packaging checks described below.
 - `snap/`, `flatpak/` and `.github/workflows/build-linux.yml`: Linux distribution channels.
-- `.github/workflows/build-windows.yml`: the Windows installer and Microsoft Store package.
+- `.github/workflows/build-windows.yml`: the Windows installer and Microsoft Store package, and the
+  Store submission (`scripts/store-submit.mjs`).
 - `.github/workflows/checks.yml`: lint, tests, the renderer build and an unpacked Linux package, on
   every pull request.
 
