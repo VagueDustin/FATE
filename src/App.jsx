@@ -2688,14 +2688,14 @@ function App() {
           </div>
 
           <button className="icon-btn tab-add" onClick={newFile} title={`New file (${fmtShortcut(settings.shortcuts.newFile)})`}>
-            <FilePlus size={15} weight="bold" />
+            <FilePlus size={18} weight="bold" />
           </button>
           <button
             className="icon-btn tab-add"
             onClick={() => window.electronAPI?.openFileDialog()}
             title={`Open file (${fmtShortcut(settings.shortcuts.openFile)})`}
           >
-            <Plus size={15} weight="bold" />
+            <Plus size={18} weight="bold" />
           </button>
         </div>
       )}
@@ -2845,8 +2845,8 @@ function App() {
                       title={`${focusedDoc.editMode ? 'Back to reading view' : 'Edit this document'} (${fmtShortcut(settings.shortcuts.toggleEdit)})`}
                     >
                       {focusedDoc.editMode
-                        ? <><Eye size={15} weight="duotone" /> View</>
-                        : <><PencilSimple size={15} weight="duotone" /> Edit</>}
+                        ? <><Eye size={16} weight="bold" /> View</>
+                        : <><PencilSimple size={16} weight="bold" /> Edit</>}
                     </button>
                   )}
                   {canRenderAsMarkdown && (
@@ -2856,7 +2856,7 @@ function App() {
                       title="Render as Markdown"
                       aria-label="Render as Markdown"
                     >
-                      <MarkdownLogo size={17} weight="duotone" />
+                      <MarkdownLogo size={20} weight="bold" />
                     </button>
                   )}
                   {(focusedDoc.kind === 'code' || focusedDoc.editMode || focusedDoc.dirty) && (
@@ -2866,7 +2866,7 @@ function App() {
                       disabled={!focusedDoc.dirty && !focusedDoc.untitled}
                       title={`Save (${fmtShortcut(settings.shortcuts.save)})`}
                     >
-                      <FloppyDisk size={17} weight="duotone" />
+                      <FloppyDisk size={20} weight="bold" />
                     </button>
                   )}
                   <button
@@ -2874,14 +2874,14 @@ function App() {
                     onClick={toggleSplit}
                     title={`Split view (${fmtShortcut(settings.shortcuts.toggleSplit)})`}
                   >
-                    <SquareSplitHorizontal size={17} weight="duotone" />
+                    <SquareSplitHorizontal size={20} weight="bold" />
                   </button>
                   <button
                     className={`icon-btn ${diffData ? 'toggled' : ''}`}
                     onClick={toggleDiff}
                     title={diffData ? 'Exit diff (Esc)' : splitId !== null ? 'Diff the split panes' : 'Diff unsaved changes against the saved file'}
                   >
-                    <GitDiff size={17} weight="duotone" />
+                    <GitDiff size={20} weight="bold" />
                   </button>
                   <button
                     className="icon-btn"
@@ -2889,7 +2889,7 @@ function App() {
                     disabled={isPrinting}
                     title={`Export as PDF (${fmtShortcut(settings.shortcuts.exportPdf)})`}
                   >
-                    <FilePdf size={17} weight="duotone" />
+                    <FilePdf size={20} weight="bold" />
                   </button>
                   <button
                     className="icon-btn"
@@ -2898,15 +2898,15 @@ function App() {
                     title={`Print preview (${fmtShortcut(settings.shortcuts.print)})`}
                   >
                     {isPrinting
-                      ? <CircleNotch size={17} weight="bold" className="spinner" />
-                      : <Printer size={17} weight="duotone" />}
+                      ? <CircleNotch size={20} weight="bold" className="spinner" />
+                      : <Printer size={20} weight="bold" />}
                   </button>
                   <button
                     className="icon-btn"
                     onClick={() => openSettings('appearance')}
                     title={`Settings (${fmtShortcut(settings.shortcuts.settings)})`}
                   >
-                    <Gear size={17} weight="duotone" />
+                    <Gear size={20} weight="bold" />
                   </button>
                 </div>
               </div>
