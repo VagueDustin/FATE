@@ -22,7 +22,7 @@ the few things I'd rather you didn't.
 | | |
 | --- | --- |
 | **Names** | "FATE", "Formatted Article & Text Editor", "VagueDustin Enterprises", "VagueDustin" |
-| **Artwork** | Everything in `brand/` (the gilded badge `brand/app-icon.png` and the document mark `brand/document-icon.png`) and every asset derived from them: `build/icon.ico`, `build/icon-doc.ico`, `build/fileicons/*`, `build/appx/*`, `build/store-art/*`, `src/assets/FATE-Square-Icon.png`, `public/favicon.png` |
+| **Artwork** | Everything in `brand/` (the app icon `brand/app-icon.png` and the document mark `brand/document-icon.png`) and every asset derived from them: `build/icon.ico`, `build/icon-doc.ico`, `build/fileicons/*`, `build/appx/*`, `build/store-art/*`, `src/assets/FATE-Square-Icon.png`, `public/favicon.png` |
 | **Wordmark treatment** | The FATE wordmark as set: Cinzel, letterspaced, gold-gradient-filled |
 | **Design language** | The VagueDustin Enterprises navy-and-gold identity as expressed in `src/brand.css`, including the palette, the ornament conventions, and the publisher credit line |
 

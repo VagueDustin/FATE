@@ -9,7 +9,7 @@
  *   box-1080x1080.png / box-2160x2160.png         1:1 Box art
  *   tile-300.png / tile-150.png / tile-71.png     1:1 Store display images (app tile overrides)
  *
- * All pieces are the gilded badge centred on the house navy with a soft gold aura, matching the
+ * All pieces are the app icon centred on the house navy with a soft gold aura, matching the
  * AppX tiles, just at listing resolutions. Flattened onto navy for the same reason the tiles are:
  * the Store renders these against arbitrary chrome, and transparency would pick up whatever
  * accent colour the shell supplies.

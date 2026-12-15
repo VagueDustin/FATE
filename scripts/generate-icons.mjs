@@ -8,22 +8,21 @@
  * so nothing can silently drift.
  *
  * ── Masters ───────────────────────────────────────────────────────────────────────────────────
- *   brand/app-icon.png       1178x1192  Gilded badge: gold frame, navy starfield, crescent moon,
- *                                       open book bearing M and a down-arrow, "FATE / MARKDOWN
- *                                       VIEWER" in ornate gold serif, filigree flourishes.
+ *   brand/app-icon.png       1744x1744  iOS-style rounded tile (2027 redesign): house navy with
+ *                                       a thin gold rim, a single bold gold "F" and a small gold
+ *                                       sparkle in its notch. No text besides the F, no ornament. The tile is
+ *                                       cropped close (about 3% transparent margin) so it fills
+ *                                       the small frames.
  *   brand/document-icon.png   585x800   Portrait sheet with a folded corner, gold ornate M over a
  *                                       down-arrow on navy.
  *
- * Neither master is square, and Windows stretches non-square .ico frames. Both are therefore
- * padded to a square canvas with transparency before any resize (`fit: 'contain'`).
+ * The document master is not square, and Windows stretches non-square .ico frames. Masters are
+ * therefore padded to a square canvas with transparency before any resize (`fit: 'contain'`).
  *
  * ── Small frames ──────────────────────────────────────────────────────────────────────────────
- * The badge is intentionally ornate, which fights legibility at 16px. Three approaches were
- * rendered and compared: plain downscale, sharpened downscale, and cropping to just the book+M
- * element. Cropping was rejected; it discarded the badge silhouette and read as a different app.
- * Sharpened downscale won, so frames at or below SHARPEN_AT_OR_BELOW get an unsharp pass. At 32px+
- * the wordmark is clearly readable; at 16px it resolves to a gold-on-navy badge, which is still
- * distinctive in an Explorer list.
+ * The 2027 icon replaced the ornate gilded badge because the badge was unreadable at taskbar and
+ * Explorer sizes. Its one-glyph design survives a plain downscale; frames at or below
+ * SHARPEN_AT_OR_BELOW still get a light unsharp pass to keep the F's edges crisp at 16-48px.
  *
  * ── Output table ──────────────────────────────────────────────────────────────────────────────
  *   build/icon.ico                   16–256  window + taskbar icon, NSIS installer, Add/Remove
@@ -76,8 +75,8 @@ async function buildIco(master, outPath) {
 }
 
 /**
- * A wide AppX tile: the badge centred on navy. The master already contains the "FATE / MARKDOWN
- * VIEWER" wordmark, so no text is composited, since that would duplicate it.
+ * A wide AppX tile: the icon centred on navy. No wordmark is composited: Start and the Store draw
+ * the app name beside the tile themselves.
  */
 async function wideTile(width, height) {
   const badge = await square(APP_MASTER, Math.round(height * 0.86));
@@ -127,7 +126,7 @@ console.log(`  build/appx/*.png                 ${SQUARE_TILES.length + 1} tiles
 // entry, AppImage integration and the deb's hicolor theme install pick per size from it.
 // Transparent like the in-app assets; desktop themes composite icons over arbitrary panels.
 // The small frames get the same unsharp pass as the .ico frames: 16/22/24/32 are what panels and
-// file managers actually show, and the ornate badge turns to mush on a plain downscale.
+// file managers actually show.
 const LINUX_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512];
 await mkdir(join(root, 'build', 'icons'), { recursive: true });
 for (const size of LINUX_SIZES) {
