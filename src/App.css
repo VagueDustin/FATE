@@ -1066,7 +1066,7 @@ kbd {
   justify-content: space-between;
   align-items: center;
   gap: 0.75rem;
-  padding: 0.6rem 0.85rem 0.6rem 1rem;
+  padding: 0.4rem 0.85rem 0.4rem 1rem;
   background: var(--surface-raised);
   border-bottom: 1px solid var(--border-default);
   flex-shrink: 0;
@@ -1085,6 +1085,15 @@ kbd {
   align-items: center;
   gap: 0.35rem;
   flex-shrink: 0;
+}
+
+/* The document toolbar's buttons are larger than the shared 30px .icon-btn, with 20px bold icons.
+   Phosphor draws on a 256 grid, so at 17px its regular stroke came out near 1px, which a scaled
+   display (125%, 150%) smears across two pixel rows; bold at 20px is about 1.9px and stays crisp.
+   The header's vertical padding gave up the 4px, so the row is no taller than before. */
+.header-right .icon-btn {
+  width: 34px;
+  height: 34px;
 }
 
 .file-info {
