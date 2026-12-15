@@ -5,7 +5,7 @@ import { undo as undoEdit, redo as redoEdit } from '@codemirror/commands';
 import { openSearchPanel } from '@codemirror/search';
 import {
   UploadSimple, FileText, FileCode, CircleNotch, Gear, X, Plus, House, FilePlus,
-  Printer, FilePdf, FloppyDisk, FolderOpen, ClockCounterClockwise, CheckCircle, Trash,
+  Printer, FilePdf, FloppyDisk, FolderOpen, ClockCounterClockwise, Trash,
   Warning, PencilSimple, Eye, SquareSplitHorizontal, GitDiff, Palette, Keyboard,
   ArrowsOutSimple, MagnifyingGlass, MarkdownLogo, ArrowLineDown
 } from '@phosphor-icons/react';
@@ -1301,6 +1301,8 @@ function App() {
     window.electronAPI.getRecentFiles().then(setRecentFiles).catch(() => {});
   }, []);
 
+  // Only `supported` is read now (Settings shows its Windows page when it is true). `.md` is one
+  // supported type among many, counted on that page, so nothing displays the `.md` default itself.
   const refreshDefaultAppStatus = useCallback(() => {
     if (!window.electronAPI?.getDefaultAppStatus) return;
     window.electronAPI.getDefaultAppStatus().then(setDefaultAppStatus).catch(() => {});
@@ -2111,19 +2113,17 @@ function App() {
 
 
   /*
-   * Re-check the default-app association when the window regains focus. Coming back from
-   * Windows Settings is the exact moment the answer may have changed. The home screen's recent
-   * files too, while it shows: File → Open Recent → Clear, or a file opened elsewhere, changes
-   * the list behind its back, and the menu has no way to tell this page.
+   * Re-check the home screen's recent files when the window regains focus, while it shows:
+   * File → Open Recent → Clear, or a file opened elsewhere, changes the list behind its back, and
+   * the menu has no way to tell this page.
    */
   useEffect(() => {
     const onFocus = () => {
-      refreshDefaultAppStatus();
       if (activeIdRef.current === null) refreshRecentFiles();
     };
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
-  }, [refreshDefaultAppStatus, refreshRecentFiles]);
+  }, [refreshRecentFiles]);
 
   /** Refresh recents whenever the home screen comes back into view. */
   useEffect(() => {
@@ -2349,8 +2349,6 @@ function App() {
       if (!res?.ok) refreshRecentFiles();
     });
   };
-
-  const isWindows = defaultAppStatus?.supported === true;
 
   /* ── Command palette items ───────────────────────────────────────────────────────────────── */
 
@@ -3013,13 +3011,6 @@ function App() {
             <Warning size={13} weight="fill" />
             {statusError}
           </button>
-        )}
-
-        {isWindows && defaultAppStatus?.isDefault && (
-          <span className="status-badge" title="FATE opens .md files by default">
-            <CheckCircle size={13} weight="fill" />
-            Default for .md
-          </span>
         )}
 
         <button

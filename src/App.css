@@ -719,8 +719,8 @@ kbd {
   border-color: transparent;
 }
 
-/* Below this the "Settings" word and the .md badge are the first things to go; the icon and the
-   update control carry the meaning. */
+/* Below this the "Settings" word and any status badge are the first things to go; the icon and
+   the update control carry the meaning. */
 @media (max-width: 620px) {
   .status-btn-label,
   .status-badge {
@@ -2202,11 +2202,6 @@ kbd {
   border-radius: 4px;
   background: var(--accent-subtle);
   color: var(--text-accent);
-}
-
-.hint-ok {
-  color: var(--status-success);
-  vertical-align: -1px;
 }
 
 .setting-item select,
