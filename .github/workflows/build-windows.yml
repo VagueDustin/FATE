@@ -9,15 +9,21 @@
 #              blocks that changed (differential updates need it on both the old and the new
 #              release, so they start from the release after the first one that carries it).
 #   store      submits the .appx to the Microsoft Store (Partner Center submission API), once the
-#              installer is on the release. Release versions only, never a prerelease. The only job
-#              that sees the Partner Center secrets, and it runs nothing but checkout,
-#              download-artifact, zip and scripts/store-submit.mjs (plain Node, no packages). The
-#              submission publishes as soon as Microsoft certifies it, usually within three days.
+#              installer is on the release, together with the listing's name, its What's new (the
+#              version's CHANGELOG.md entry) and its logo (scripts/generate-store-art.mjs, rendered
+#              by the build job). Release versions only, never a prerelease. The only job that sees
+#              the Partner Center secrets, and it runs nothing but checkout, download-artifact and
+#              scripts/store-submit.mjs (plain Node, no packages). The submission publishes as soon
+#              as Microsoft certifies it, usually within three days.
 #              Without the secrets (scripts/setup-msstore-credentials.ps1) it is skipped with a
 #              notice. It stops, sending nothing, while an earlier submission is still in
 #              certification or a draft is open in Partner Center: let it finish or delete it, then
 #              re-run the job.
-#   artifact   everything on the run, including the .appx
+#   artifact   everything on the run, including the .appx and the Store listing art
+#
+# Run workflow from main with `store_listing` updates only the Store listing (name, What's new,
+# logo) for the version the Store already has: main's package.json version, which must be the
+# release the Store is on. It never sends a package.
 #
 # The maintainer's part is
 #     gh release create vX.Y.Z --title ... --notes ...
@@ -74,6 +80,11 @@ on:
         type: boolean
       store:
         description: 'Also submit the .appx to the Microsoft Store (a run from a release tag only)'
+        required: false
+        default: false
+        type: boolean
+      store_listing:
+        description: "Update only the Microsoft Store listing (name, What's new, logo) for the version the Store already has"
         required: false
         default: false
         type: boolean
@@ -184,6 +195,16 @@ jobs:
             exit 1
           fi
 
+      # The Store listing's art, from brand/app-icon.png. Rendered here, where npm already ran
+      # (sharp), because the store job runs nothing from the registry. Under dist-electron/ so the
+      # artifact keeps its flat layout.
+      - name: Render the Store listing art
+        run: |
+          set -euo pipefail
+          node scripts/generate-store-art.mjs
+          mkdir -p dist-electron/store-art
+          cp build/store-art/tile-300.png build/store-art/box-2160x2160.png build/store-art/poster-1440x2160.png dist-electron/store-art/
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.meta.outputs.artifact }}
@@ -195,6 +216,7 @@ jobs:
             dist-electron/FATE-Setup-*.exe.blockmap
             dist-electron/latest.yml
             dist-electron/*.appx
+            dist-electron/store-art/*.png
 
   # ── Release: the only job with write access. No npm, no third-party actions. ───────────────
   publish:
@@ -264,10 +286,15 @@ jobs:
 
   # ── Microsoft Store: the only job with the Partner Center secrets. No npm, no third-party actions.
   # A tag push submits every release version; a Run workflow from a tag submits only with `store`.
+  # A Run workflow with `store_listing` updates only the listing (publish is skipped on a branch).
   store:
     name: Submit to the Microsoft Store
     needs: [build, publish]
-    if: needs.build.outputs.release_tag != '' && !contains(needs.build.outputs.release_tag, '-') && (github.event_name == 'push' || inputs.store)
+    if: >-
+      !cancelled() && needs.build.result == 'success' && (
+        (needs.build.outputs.release_tag != '' && !contains(needs.build.outputs.release_tag, '-') && needs.publish.result == 'success' && (github.event_name == 'push' || inputs.store))
+        || (github.event_name == 'workflow_dispatch' && inputs.store_listing && needs.publish.result != 'failure')
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
@@ -292,7 +319,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: scripts/store-submit.mjs
+          sparse-checkout: |
+            scripts/store-submit.mjs
+            CHANGELOG.md
           sparse-checkout-cone-mode: false
 
       - if: steps.creds.outputs.ok == 'true'
@@ -300,20 +329,6 @@ jobs:
         with:
           name: ${{ needs.build.outputs.artifact }}
           path: dist
-
-      # Partner Center takes the packages as a zip; the .appx is already compressed, so it is stored.
-      - name: Zip the package
-        if: steps.creds.outputs.ok == 'true'
-        id: zip
-        env:
-          VERSION: ${{ needs.build.outputs.version }}
-        run: |
-          set -euo pipefail
-          APPX="FATE-Setup-$VERSION.appx"
-          test -f "dist/$APPX"
-          (cd dist && zip -0 "$RUNNER_TEMP/store-upload.zip" "$APPX")
-          ls -la "$RUNNER_TEMP/store-upload.zip"
-          echo "appx=$APPX" >> "$GITHUB_OUTPUT"
 
       - name: Submit to the Microsoft Store
         if: steps.creds.outputs.ok == 'true'
@@ -323,5 +338,14 @@ jobs:
           PARTNER_CENTER_CLIENT_SECRET: ${{ secrets.PARTNER_CENTER_CLIENT_SECRET }}
           MSSTORE_APP_ID: ${{ secrets.MSSTORE_APP_ID }}
           VERSION: ${{ needs.build.outputs.version }}
-          APPX: ${{ steps.zip.outputs.appx }}
-        run: node scripts/store-submit.mjs "$RUNNER_TEMP/store-upload.zip" "$APPX"
+          LISTING_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.store_listing }}
+        # The script zips what the submission names itself: the .appx (not with --listing-only)
+        # and the listing art.
+        run: |
+          set -euo pipefail
+          if [ "$LISTING_ONLY" = true ]; then
+            node scripts/store-submit.mjs --listing-only --images dist/store-art --changelog CHANGELOG.md
+          else
+            test -f "dist/FATE-Setup-$VERSION.appx"
+            node scripts/store-submit.mjs --appx "dist/FATE-Setup-$VERSION.appx" --images dist/store-art --changelog CHANGELOG.md
+          fi

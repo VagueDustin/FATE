@@ -1,13 +1,27 @@
 // scripts/store-submit.mjs against a fake Partner Center: the order of the API calls, what is PUT
-// back, the cleanup of a half-made submission, and the guards that stop before anything is sent.
+// back (packages and listing), the zip that is uploaded, the cleanup of a half-made submission,
+// and the guards that stop before anything is sent.
 // Plus static checks on the `store` job in build-windows.yml, which holds the Partner Center secret.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import zlib from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { StoreError, compareVersions, parseVersion, prepareSubmission, submit } from '../scripts/store-submit.mjs';
+import {
+  RELEASE_NOTES_MAX,
+  STORE_TITLE,
+  StoreError,
+  compareVersions,
+  crc32,
+  parseVersion,
+  prepareListings,
+  prepareSubmission,
+  releaseNotesFor,
+  storedZip,
+  submit,
+} from '../scripts/store-submit.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const API = 'https://api.test/v1.0/my';
@@ -32,7 +46,19 @@ function lastPublished() {
       { fileName: 'FATE 1.17.0.appx', fileStatus: 'Uploaded', id: '1', version: '1.17.0.0', architecture: 'x64' },
     ],
     targetPublishMode: 'Manual',
-    listings: { 'en-us': { baseListing: { title: 'FATE' } } },
+    listings: {
+      'en-us': {
+        baseListing: {
+          title: 'FATE - Formatted Article and Text Editor',
+          releaseNotes: 'FATE is now a full editor.',
+          description: 'Kept as it is.',
+          images: [
+            { id: '7', fileName: 'old-badge.png', fileStatus: 'Uploaded', imageType: 'Icon' },
+            { id: '8', fileName: 'shot.png', fileStatus: 'Uploaded', imageType: 'Screenshot' },
+          ],
+        },
+      },
+    },
   };
 }
 
@@ -76,17 +102,54 @@ function fakeStore({ overrides = {}, statuses = ['CommitStarted', 'PreProcessing
   return { calls, fetchImpl, keys: () => calls.map((c) => c.key) };
 }
 
+const CHANGELOG = `# Changelog
+
+## v1.18.0
+- **[Bugfix]** **One FATE in Start.** Windows had added a *second* shortcut; see [the notes](https://example.test).
+- **[Enhancement]** **Sharper icons.** The \`toolbar\` is crisper.
+
+## v1.17.0
+- **[New]** **A new app icon.** Older.
+`;
+
 let dir;
-function zipFile() {
-  dir ??= mkdtempSync(join(tmpdir(), 'fate-store-'));
-  const p = join(dir, 'store-upload.zip');
-  writeFileSync(p, Buffer.from('PK fake zip'));
-  return p;
+function fixtures() {
+  if (!dir) {
+    dir = mkdtempSync(join(tmpdir(), 'fate-store-'));
+    writeFileSync(join(dir, 'FATE 1.18.0.appx'), Buffer.from('fake appx'));
+    mkdirSync(join(dir, 'art'));
+    for (const f of ['tile-300.png', 'box-2160x2160.png', 'poster-1440x2160.png']) writeFileSync(join(dir, 'art', f), Buffer.from(`png ${f}`));
+  }
+  return { appxPath: join(dir, 'FATE 1.18.0.appx'), imageDir: join(dir, 'art') };
 }
 test.after(() => dir && rmSync(dir, { recursive: true, force: true }));
 
-const run = (store, env = ENV) =>
-  submit({ env, zipPath: zipFile(), packageName: 'FATE 1.18.0.appx', fetchImpl: store.fetchImpl, sleep: async () => {}, pollIntervalMs: 0 });
+const run = (store, env = ENV, extra = {}) =>
+  submit({ env, ...fixtures(), changelog: CHANGELOG, fetchImpl: store.fetchImpl, sleep: async () => {}, pollIntervalMs: 0, ...extra });
+
+/** The names and contents in a stored zip, read from its central directory, CRCs checked. */
+function unzip(buf) {
+  const end = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  assert.ok(end >= 0, 'end of central directory');
+  const count = buf.readUInt16LE(end + 10);
+  let p = buf.readUInt32LE(end + 16);
+  const out = {};
+  for (let i = 0; i < count; i++) {
+    assert.equal(buf.readUInt32LE(p), 0x02014b50);
+    const crc = buf.readUInt32LE(p + 16);
+    const size = buf.readUInt32LE(p + 20);
+    const nameLen = buf.readUInt16LE(p + 28);
+    const local = buf.readUInt32LE(p + 42);
+    const name = buf.subarray(p + 46, p + 46 + nameLen).toString('utf8');
+    assert.equal(buf.readUInt32LE(local), 0x04034b50);
+    const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+    const data = buf.subarray(start, start + size);
+    assert.equal(crc32(data), crc, `crc of ${name}`);
+    out[name] = data.toString('utf8');
+    p += 46 + nameLen;
+  }
+  return out;
+}
 
 test('a release is uploaded, replaces the old package, publishes immediately and is committed', async () => {
   const store = fakeStore();
@@ -127,7 +190,91 @@ test('a release is uploaded, replaces the old package, publishes immediately and
     put.applicationPackages.map((p) => [p.fileName, p.fileStatus]),
     [['FATE 1.17.0.appx', 'PendingDelete'], ['FATE 1.18.0.appx', 'PendingUpload']],
   );
-  assert.deepEqual(put.listings, lastPublished().listings, 'the listing is carried over untouched');
+  // The listing: the short title, What's new from the CHANGELOG, the new logo; the rest kept.
+  const base = put.listings['en-us'].baseListing;
+  assert.equal(base.title, STORE_TITLE);
+  assert.equal(base.releaseNotes, releaseNotesFor(CHANGELOG, '1.18.0'));
+  assert.equal(base.description, 'Kept as it is.');
+  assert.deepEqual(
+    base.images.map((i) => [i.fileName, i.fileStatus, i.imageType]),
+    [
+      ['old-badge.png', 'PendingDelete', 'Icon'],
+      ['shot.png', 'Uploaded', 'Screenshot'],
+      ['tile-300.png', 'PendingUpload', 'Icon'],
+    ],
+  );
+  // The zip holds exactly the package and the image the submission names.
+  const blob = store.calls.find((c) => new URL(c.url).host === 'blob.test');
+  assert.deepEqual(unzip(blob.init.body), { 'FATE 1.18.0.appx': 'fake appx', 'tile-300.png': 'png tile-300.png' });
+});
+
+test("What's new is the version's CHANGELOG entry in plain text", () => {
+  assert.equal(
+    releaseNotesFor(CHANGELOG, '1.18.0'),
+    '• One FATE in Start. Windows had added a second shortcut; see the notes.\n• Sharper icons. The toolbar is crisper.',
+  );
+  assert.throws(() => releaseNotesFor(CHANGELOG, '1.19.0'), /no "## v1.19.0" section/);
+  // Over the limit, the headlines alone.
+  const long = `## v2.0.0\n${Array.from({ length: 12 }, (_, i) => `- **[New]** **Thing ${i}.** ${'word '.repeat(40)}`).join('\n')}\n`;
+  const notes = releaseNotesFor(long, '2.0.0');
+  assert.ok(notes.length <= RELEASE_NOTES_MAX);
+  assert.equal(notes.split('\n')[0], '• Thing 0.');
+  // The real CHANGELOG's current entries fit.
+  const real = readFileSync(join(root, 'CHANGELOG.md'), 'utf8');
+  assert.ok(releaseNotesFor(real, '1.17.1').length <= RELEASE_NOTES_MAX);
+});
+
+test('the poster and box art are replaced only where the listing already has them', () => {
+  const images = [
+    { fileName: 'tile-300.png', imageType: 'Icon', always: true },
+    { fileName: 'box-2160x2160.png', imageType: 'StoreLogoSquare' },
+    { fileName: 'poster-1440x2160.png', imageType: 'StoreLogo9x16' },
+  ];
+  const listings = { 'en-us': { baseListing: { images: [{ id: '9', fileName: 'old-box.png', fileStatus: 'Uploaded', imageType: 'StoreLogoSquare' }] } } };
+  const { listings: next, files } = prepareListings(listings, { title: 'T', releaseNotes: 'N', images });
+  assert.deepEqual(files.sort(), ['box-2160x2160.png', 'tile-300.png']);
+  assert.deepEqual(next['en-us'].baseListing.images.map((i) => [i.fileName, i.fileStatus]), [
+    ['old-box.png', 'PendingDelete'],
+    ['tile-300.png', 'PendingUpload'],
+    ['box-2160x2160.png', 'PendingUpload'],
+  ]);
+  assert.throws(() => prepareListings({}, { images }), /no Store listing/);
+});
+
+test('a listing-only run keeps the packages and uploads only the images', async () => {
+  const store = fakeStore();
+  const env = { ...ENV, VERSION: '1.17.0' };
+  const result = await run(store, env, { appxPath: undefined, listingOnly: true, changelog: CHANGELOG });
+  assert.equal(result.status, 'PreProcessing');
+  const put = JSON.parse(store.calls.find((c) => c.key === `PUT /applications/${APP}/submissions/1152921504000000001`).init.body);
+  assert.deepEqual(put.applicationPackages, lastPublished().applicationPackages);
+  assert.equal(put.listings['en-us'].baseListing.releaseNotes, '• A new app icon. Older.');
+  const blob = store.calls.find((c) => new URL(c.url).host === 'blob.test');
+  assert.deepEqual(Object.keys(unzip(blob.init.body)), ['tile-300.png']);
+});
+
+test('a listing-only run for a version the Store does not have sends nothing and deletes the submission', async () => {
+  const store = fakeStore();
+  await assert.rejects(run(store, ENV, { appxPath: undefined, listingOnly: true }), /The Store's package is 1\.17\.0\.0, not 1\.18\.0\.0/);
+  assert.ok(!store.keys().some((k) => k.startsWith('PUT')));
+  assert.equal(store.keys().at(-1), `DELETE /applications/${APP}/submissions/1152921504000000001`);
+});
+
+test('a missing What\'s new or logo stops the run before any request', async () => {
+  const store = fakeStore();
+  await assert.rejects(run(store, ENV, { changelog: '# Changelog\n' }), /no "## v1.18.0" section/);
+  await assert.rejects(run(store, ENV, { imageDir: join(tmpdir(), 'fate-no-such-dir') }), /Missing listing image tile-300\.png/);
+  assert.equal(store.calls.length, 0);
+});
+
+test('the zip is a valid stored zip', () => {
+  const zip = storedZip([
+    { name: 'a.appx', data: Buffer.from('hello') },
+    { name: 'tile-300.png', data: Buffer.alloc(70000, 7) },
+  ]);
+  const files = unzip(zip);
+  assert.deepEqual(Object.keys(files), ['a.appx', 'tile-300.png']);
+  if (zlib.crc32) assert.equal(crc32(Buffer.from('hello')), zlib.crc32(Buffer.from('hello')));
 });
 
 test('a submission already in progress stops the run before anything is created', async () => {
@@ -146,6 +293,7 @@ test('a failed upload deletes the half-made submission', async () => {
 test('a version that is not higher than the Store\'s is refused, and the submission deleted', async () => {
   const store = fakeStore();
   await assert.rejects(run(store, { ...ENV, VERSION: '1.17.0' }), /must be higher/);
+  assert.ok(!store.keys().some((k) => k.startsWith('PUT')), 'refused before anything is uploaded');
   assert.equal(store.keys().at(-1), `DELETE /applications/${APP}/submissions/1152921504000000001`);
 });
 
@@ -245,8 +393,14 @@ test('the store job: release tags only, no prereleases, no npm, secrets only the
   const start = wf.indexOf('\n  store:\n');
   assert.ok(start > 0, 'build-windows.yml has a store job');
   const job = wf.slice(start);
-  assert.match(job, /if: needs\.build\.outputs\.release_tag != '' && !contains\(needs\.build\.outputs\.release_tag, '-'\)/);
+  assert.match(job, /\(needs\.build\.outputs\.release_tag != '' && !contains\(needs\.build\.outputs\.release_tag, '-'\) && needs\.publish\.result == 'success'/);
   assert.doesNotMatch(job, /\bnpm\b|\bnpx\b|setup-node/, 'nothing from the registry runs beside the secret');
+  // A listing-only run never sends a package, and only a Run workflow asks for one.
+  assert.match(job, /\|\| \(github\.event_name == 'workflow_dispatch' && inputs\.store_listing/);
+  assert.match(job, /--listing-only --images dist\/store-art --changelog CHANGELOG\.md/);
+  // The art the script reads is rendered by the build job and travels in the artifact.
+  assert.match(wf.slice(0, start), /node scripts\/generate-store-art\.mjs/);
+  assert.match(wf.slice(0, start), /dist-electron\/store-art\/\*\.png/);
   for (const line of job.split('\n').filter((l) => /^\s*-?\s*uses:/.test(l))) {
     assert.match(line, /uses: actions\/(checkout|download-artifact)@[0-9a-f]{40} # v/, `pinned first-party action: ${line.trim()}`);
   }

@@ -1,8 +1,14 @@
-// Submits a new .appx to the Microsoft Store through the Partner Center submission API.
-// Run by the `store` job in .github/workflows/build-windows.yml on every release tag; plain Node,
-// no packages, so nothing but this file runs in the job that holds the Partner Center secret.
+// Submits FATE to the Microsoft Store through the Partner Center submission API: the release's
+// .appx, and the listing's name, What's new and logo. Run by the `store` job in
+// .github/workflows/build-windows.yml; plain Node, no packages, so nothing but this file runs in
+// the job that holds the Partner Center secret.
 //
-//   node scripts/store-submit.mjs <upload.zip> <package file name inside the zip>
+//   node scripts/store-submit.mjs --appx <FATE-Setup-X.Y.Z.appx> --images <dir> --changelog <CHANGELOG.md>
+//   node scripts/store-submit.mjs --listing-only --images <dir> --changelog <CHANGELOG.md>
+//
+// --images is build/store-art from scripts/generate-store-art.mjs. --listing-only updates only the
+// listing, for the version the Store already has (Run workflow with `store_listing`); it never
+// sends a package.
 //
 // Environment:
 //   PARTNER_CENTER_TENANT_ID, PARTNER_CENTER_CLIENT_ID, PARTNER_CENTER_CLIENT_SECRET
@@ -16,20 +22,175 @@
 //   1. a token for https://manage.devcenter.microsoft.com (client credentials)
 //   2. stop if the app already has a pending submission: a release still in certification, or a
 //      draft someone started in Partner Center. Deleting it here could throw away their work.
-//   3. create a submission (a copy of the last published one: listings, pricing, ages unchanged)
-//   4. upload the zip to the submission's blob URL
-//   5. mark the old packages PendingDelete, add the new one, publish as soon as certified
+//   3. create a submission. Partner Center copies the last published one, listing included, so
+//      everything this script does not set (description, screenshots, pricing, ages) carries over.
+//   4. mark the old packages PendingDelete and add the new one (not with --listing-only); set the
+//      listing's title, its What's new from CHANGELOG.md, and its logo; publish once certified
+//   5. upload a zip of the new package and images to the submission's blob URL
 //   6. commit, then wait until Partner Center has accepted it (CommitStarted -> PreProcessing ...)
 // If anything fails between 3 and 6, the half-made submission is deleted again, so the next run
 // (a re-run, or the next release) is not blocked by it.
 
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { basename } from 'node:path';
+import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
 
 const RESOURCE = 'https://manage.devcenter.microsoft.com';
 
 export class StoreError extends Error {}
+
+/**
+ * The listing's title. A Store listing may only show a name reserved for the app in Partner Center
+ * (Manage app names); "FATE Text Editor" is, beside the older full names. Matches the Start-menu
+ * name (build.nsis.shortcutName, scripts/appx-manifest.cjs START_NAME).
+ */
+export const STORE_TITLE = 'FATE Text Editor';
+
+/**
+ * Listing images, from scripts/generate-store-art.mjs. For an app (not a game) the Store's logo is
+ * the 1:1 300x300 "Icon"; it is always set, since a hand-uploaded one otherwise outlives every
+ * package (the pre-1.17 badge did). The poster and box art are game logos, so they are replaced
+ * only where the listing already has one, never added.
+ */
+export const STORE_IMAGES = [
+  { fileName: 'tile-300.png', imageType: 'Icon', always: true },
+  { fileName: 'box-2160x2160.png', imageType: 'StoreLogoSquare' },
+  { fileName: 'poster-1440x2160.png', imageType: 'StoreLogo9x16' },
+];
+
+/** Partner Center's limit for "What's new in this version". */
+export const RELEASE_NOTES_MAX = 1500;
+
+/** Markdown inline marks to plain text: the Store shows What's new as it is. */
+function plainText(markdown) {
+  return markdown
+    .replace(/\*\*\[[^\]]+\]\*\*\s*/g, '') // the CHANGELOG's **[Bugfix]** tags
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1') // [text](url)
+    .replace(/\*\*|`/g, '')
+    .replace(/(^|[\s(])\*([^*\s][^*]*?)\*(?=[\s.,;:)!?]|$)/g, '$1$2') // *emphasis*
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * What's new for VERSION: its CHANGELOG.md section as plain-text bullets. Over the Store's limit,
+ * only each entry's bold headline is kept.
+ */
+export function releaseNotesFor(changelog, version) {
+  const lines = String(changelog).replace(/\r\n/g, '\n').split('\n');
+  const start = lines.findIndex((l) => l.trim() === `## v${version}`);
+  if (start < 0) throw new StoreError(`CHANGELOG.md has no "## v${version}" section for What's new.`);
+  const items = [];
+  for (const line of lines.slice(start + 1)) {
+    if (/^## /.test(line)) break;
+    const m = /^\s*- (.+)$/.exec(line);
+    if (m) items.push(m[1]);
+  }
+  if (!items.length) throw new StoreError(`CHANGELOG.md's v${version} section has no entries.`);
+  const full = items.map((i) => `• ${plainText(i)}`).join('\n');
+  if (full.length <= RELEASE_NOTES_MAX) return full;
+  const headlines = items
+    .map((i) => {
+      const m = /^(?:\*\*\[[^\]]+\]\*\*\s*)?\*\*(.+?)\*\*/.exec(i);
+      return `• ${plainText(m ? m[1] : i)}`;
+    })
+    .join('\n');
+  return headlines.length <= RELEASE_NOTES_MAX ? headlines : `${headlines.slice(0, RELEASE_NOTES_MAX - 1).replace(/\s+\S*$/, '')}…`;
+}
+
+/**
+ * The listings to PUT back: every language gets the title and What's new, and the images in
+ * `images` (those present on disk) replace the listing's current ones of the same type. Returns
+ * the listings and the image files the zip must carry.
+ */
+export function prepareListings(listings, { title, releaseNotes, images }) {
+  const next = structuredClone(listings ?? {});
+  const locales = Object.keys(next);
+  if (!locales.length) throw new StoreError('The submission has no Store listing to update.');
+  const files = new Set();
+  for (const locale of locales) {
+    next[locale] ??= {};
+    const base = (next[locale].baseListing ??= {});
+    if (title) base.title = title;
+    if (releaseNotes) base.releaseNotes = releaseNotes;
+    const current = Array.isArray(base.images) ? base.images : [];
+    for (const img of images) {
+      const old = current.filter((i) => i.imageType === img.imageType && i.fileStatus !== 'PendingDelete');
+      if (!img.always && old.length === 0) continue;
+      for (const o of old) o.fileStatus = 'PendingDelete';
+      current.push({ fileName: img.fileName, fileStatus: 'PendingUpload', imageType: img.imageType });
+      files.add(img.fileName);
+    }
+    base.images = current;
+  }
+  return { listings: next, files: [...files] };
+}
+
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+
+export function crc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/**
+ * A zip of `entries` ({ name, data }), stored rather than deflated: the .appx and the PNGs are
+ * compressed already. Written here so the secret-holding job needs no zip tool, and so the zip
+ * holds exactly what the submission names.
+ */
+export function storedZip(entries) {
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const { name, data } of entries) {
+    const nameBuf = Buffer.from(name, 'utf8');
+    const crc = crc32(data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4); // version needed
+    local.writeUInt16LE(0x0800, 6); // UTF-8 names
+    local.writeUInt16LE(0, 8); // stored
+    local.writeUInt16LE(0, 10); // time
+    local.writeUInt16LE(0x21, 12); // date: 1980-01-01
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    local.writeUInt16LE(0, 28);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0x0800, 8);
+    central.writeUInt16LE(0, 10);
+    central.writeUInt16LE(0, 12);
+    central.writeUInt16LE(0x21, 14);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(offset, 42);
+    locals.push(local, nameBuf, data);
+    centrals.push(central, nameBuf);
+    offset += local.length + nameBuf.length + data.length;
+  }
+  const cd = Buffer.concat(centrals);
+  if (offset + cd.length > 0xffffffff) throw new StoreError('The upload is over 4 GB, too big for a plain zip.');
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(cd.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cd, end]);
+}
 
 function log(message) {
   process.stdout.write(`${message}\n`);
@@ -55,28 +216,42 @@ export function compareVersions(a, b) {
  * The submission body to PUT back: every package already on the Store is replaced by the new one,
  * and the submission goes live as soon as it passes certification. Refuses a version that is not
  * higher than one already on the Store, which Partner Center would only reject later.
+ *
+ * listingOnly leaves the packages alone, and requires the Store's newest package to be VERSION
+ * itself: a listing update is for the release the Store already has.
  */
-export function prepareSubmission(submission, { packageName, version, friendlyName }) {
+export function prepareSubmission(submission, { packageName, version, friendlyName, listingOnly = false }) {
   const next = structuredClone(submission);
   const wanted = parseVersion(version);
   if (!wanted) throw new StoreError(`VERSION "${version}" is not X.Y.Z.`);
   const packages = Array.isArray(next.applicationPackages) ? next.applicationPackages : [];
-  for (const pkg of packages) {
-    const have = parseVersion(pkg.version);
-    if (have && compareVersions(have, wanted) >= 0) {
+  if (listingOnly) {
+    const versions = packages.map((p) => parseVersion(p.version)).filter(Boolean).sort(compareVersions);
+    const newest = versions.at(-1);
+    if (!newest || compareVersions(newest, wanted) !== 0) {
       throw new StoreError(
-        `The Store already has ${pkg.fileName ?? 'a package'} at version ${pkg.version}; ` +
-          `${packageName} (${wanted.join('.')}) must be higher.`,
+        `The Store's package is ${newest ? newest.join('.') : 'missing'}, not ${wanted.join('.')}. A listing-only ` +
+          'update is for the version the Store already has: run it from a checkout at that version.',
       );
     }
-    pkg.fileStatus = 'PendingDelete';
+  } else {
+    for (const pkg of packages) {
+      const have = parseVersion(pkg.version);
+      if (have && compareVersions(have, wanted) >= 0) {
+        throw new StoreError(
+          `The Store already has ${pkg.fileName ?? 'a package'} at version ${pkg.version}; ` +
+            `${packageName} (${wanted.join('.')}) must be higher.`,
+        );
+      }
+      pkg.fileStatus = 'PendingDelete';
+    }
+    packages.push({
+      fileName: packageName,
+      fileStatus: 'PendingUpload',
+      minimumDirectXVersion: 'None',
+      minimumSystemRam: 'None',
+    });
   }
-  packages.push({
-    fileName: packageName,
-    fileStatus: 'PendingUpload',
-    minimumDirectXVersion: 'None',
-    minimumSystemRam: 'None',
-  });
   next.applicationPackages = packages;
   next.targetPublishMode = 'Immediate';
   if (friendlyName) next.friendlyName = friendlyName;
@@ -85,8 +260,10 @@ export function prepareSubmission(submission, { packageName, version, friendlyNa
 
 export async function submit({
   env = process.env,
-  zipPath,
-  packageName,
+  appxPath,
+  imageDir,
+  changelog,
+  listingOnly = false,
   fetchImpl = fetch,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   pollIntervalMs = 30_000,
@@ -97,6 +274,13 @@ export async function submit({
   if (missing.length) throw new StoreError(`Missing ${missing.join(', ')}.`);
   const appId = env.MSSTORE_APP_ID.trim();
   if (!/^9[A-Z0-9]{11}$/.test(appId)) throw new StoreError('MSSTORE_APP_ID is not a Store ID (9 and 11 more letters or digits).');
+  if (!listingOnly && !appxPath) throw new StoreError('No .appx given (--appx).');
+  // Everything read from disk is checked before the first request.
+  const releaseNotes = releaseNotesFor(changelog ?? '', env.VERSION);
+  const images = STORE_IMAGES.filter((img) => imageDir && existsSync(join(imageDir, img.fileName)));
+  const absent = STORE_IMAGES.filter((img) => img.always && !images.includes(img)).map((img) => img.fileName);
+  if (absent.length) throw new StoreError(`Missing listing image ${absent.join(', ')} in ${imageDir ?? '(no --images)'}.`);
+  const packageName = listingOnly ? null : basename(appxPath);
   const loginBase = (env.STORE_LOGIN_BASE || 'https://login.microsoftonline.com').replace(/\/$/, '');
   const apiBase = (env.STORE_API_BASE || `${RESOURCE}/v1.0/my`).replace(/\/$/, '');
 
@@ -191,10 +375,23 @@ export async function submit({
   log(`Created submission ${subId}.`);
 
   try {
-    // 4. Upload. x-ms-version 2020-04-08 lets one Put Blob take up to 5000 MiB; older versions,
-    // which the SAS URL alone may imply, stop at 64 or 256 MiB, and the .appx is near 100 MB.
-    const zip = await readFile(zipPath);
-    log(`Uploading ${basename(zipPath)} (${(zip.length / 1048576).toFixed(1)} MB).`);
+    // 4. Packages, listing and publish mode.
+    const body = prepareSubmission(created, {
+      packageName,
+      version: env.VERSION,
+      listingOnly,
+      friendlyName: `v${env.VERSION}${listingOnly ? ' listing' : ''} (GitHub Actions${env.GITHUB_RUN_ID ? ` run ${env.GITHUB_RUN_ID}` : ''})`,
+    });
+    const { listings, files } = prepareListings(body.listings, { title: STORE_TITLE, releaseNotes, images });
+    body.listings = listings;
+
+    // 5. Upload. x-ms-version 2020-04-08 lets one Put Blob take up to 5000 MiB; older versions,
+    // which the SAS URL alone may imply, stop at 64 or 256 MiB, and the .appx is near 170 MB.
+    const entries = [];
+    if (!listingOnly) entries.push({ name: packageName, data: await readFile(appxPath) });
+    for (const name of files) entries.push({ name, data: await readFile(join(imageDir, name)) });
+    const zip = storedZip(entries);
+    log(`Uploading ${entries.map((e) => e.name).join(', ')} (${(zip.length / 1048576).toFixed(1)} MB).`);
     await expectOk(
       await request(created.fileUploadUrl, {
         method: 'PUT',
@@ -204,12 +401,6 @@ export async function submit({
       'Uploading the package',
     );
 
-    // 5. Packages and publish mode.
-    const body = prepareSubmission(created, {
-      packageName,
-      version: env.VERSION,
-      friendlyName: `v${env.VERSION} (GitHub Actions${env.GITHUB_RUN_ID ? ` run ${env.GITHUB_RUN_ID}` : ''})`,
-    });
     await expectOk(
       await request(api(`/submissions/${subId}`), {
         method: 'PUT',
@@ -252,14 +443,31 @@ export async function submit({
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const [zipPath, packageName] = process.argv.slice(2);
-  if (!zipPath || !packageName) {
-    process.stderr.write('usage: node scripts/store-submit.mjs <upload.zip> <package file name inside the zip>\n');
+  const usage = 'usage: node scripts/store-submit.mjs (--appx <file.appx> | --listing-only) --images <dir> --changelog <CHANGELOG.md>\n';
+  let values;
+  try {
+    ({ values } = parseArgs({
+      options: {
+        appx: { type: 'string' },
+        images: { type: 'string' },
+        changelog: { type: 'string' },
+        'listing-only': { type: 'boolean', default: false },
+      },
+    }));
+  } catch (err) {
+    process.stderr.write(`${err.message}\n${usage}`);
     process.exit(2);
   }
-  submit({ zipPath, packageName }).catch((err) => {
-    process.stdout.write(`::error::${String(err.message).replace(/\n/g, '%0A')}\n`);
-    if (!(err instanceof StoreError)) process.stderr.write(`${err.stack}\n`);
-    process.exit(1);
-  });
+  const listingOnly = values['listing-only'];
+  if (!values.images || !values.changelog || listingOnly === Boolean(values.appx)) {
+    process.stderr.write(usage);
+    process.exit(2);
+  }
+  readFile(values.changelog, 'utf8')
+    .then((changelog) => submit({ appxPath: values.appx, imageDir: values.images, changelog, listingOnly }))
+    .catch((err) => {
+      process.stdout.write(`::error::${String(err.message).replace(/\n/g, '%0A')}\n`);
+      if (!(err instanceof StoreError)) process.stderr.write(`${err.stack}\n`);
+      process.exit(1);
+    });
 }

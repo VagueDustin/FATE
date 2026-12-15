@@ -1,8 +1,9 @@
 /**
  * generate-store-art.mjs: Microsoft Store listing artwork, derived from brand/app-icon.png.
  *
- * Run: `node scripts/generate-store-art.mjs`  (not part of `npm run icons`; Store art is
- * uploaded manually to Partner Center, not consumed by any build).
+ * Run: `node scripts/generate-store-art.mjs`  (not part of `npm run icons`). Build Windows runs it and
+ * scripts/store-submit.mjs uploads tile-300.png as the listing's logo with every Store submission
+ * (and the 2160 box and 1440x2160 poster where the listing already has those).
  *
  * Outputs (build/store-art/):
  *   poster-720x1080.png / poster-1440x2160.png    9:16 Poster art (main Store logo on Win 10/11)
