@@ -290,7 +290,9 @@ Releases are cut by the maintainer: bump the version, then
 publish everything from it. **Build Windows** (`.github/workflows/build-windows.yml`) builds the NSIS
 installer and the Microsoft Store `.appx`, attaches `FATE-Setup-X.Y.Z.exe`, its `.blockmap` (so updates
 download only the blocks that changed) and `latest.yml` to the release, then submits the `.appx` to the
-Microsoft Store, where it goes live once Microsoft certifies it (usually within three days). **Build Linux** builds and attaches the AppImage, `.deb`, signed `.rpm` and
+Microsoft Store, where it goes live once Microsoft certifies it (usually within three days). The same
+submission sets the Store listing's name (*FATE Text Editor*), its logo (from `brand/app-icon.png`) and
+its *What's new*, which is the version's `CHANGELOG.md` entry, so write that entry for Store readers too. **Build Linux** builds and attaches the AppImage, `.deb`, signed `.rpm` and
 `.snap`; republishes the apt and dnf repositories; uploads the snap to the Snap Store; builds and lints
 the Flathub manifest; and installs `fate` from the live repositories in Debian and Fedora containers as
 a smoke test. The AppImage updates itself through `latest-linux.yml`, the same way the Windows installer
@@ -319,7 +321,8 @@ When a tag's run fails for a reason outside the code (a missing secret, a networ
 workflow* and pick the tag under *Use workflow from → Tags*: it builds that tag's commit and publishes
 it. A fix to the code itself needs a new version. Add `force` only to replace files that are already on
 the release, and `store` to submit to the Microsoft Store as well. *Run workflow* from a branch builds everything and attaches it to the run only (its `.rpm`
-is unsigned). Pushing a bare tag without a release makes Build Linux create a draft and attach the Linux
+is unsigned). *Run workflow* from `main` with `store_listing` updates only the Microsoft Store listing
+(name, logo, *What's new*) for the version the Store already has, and never sends a package. Pushing a bare tag without a release makes Build Linux create a draft and attach the Linux
 files; publish the draft, then re-run the failed publish job (or *Run workflow* from the tag) to update
 the repositories.
 
