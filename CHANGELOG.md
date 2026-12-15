@@ -2,6 +2,12 @@
 
 What changed in each FATE release, newest first. Downloads and the same notes are on the [Releases page](https://github.com/VagueDustin/FATE/releases).
 
+## v1.17.1
+- **[Bugfix]** **Windows: one FATE in the Start menu, with the new icon.** If you had pinned FATE to Start from its open window, Windows had added a second FATE shortcut of its own, and that pin kept showing the old icon after 1.17.0. FATE now runs under the same app ID as its installed shortcut and removes that extra shortcut, so All apps lists FATE once. If your Start pin disappears after this update, pin FATE again from All apps: the new pin has the new icon.
+- **[Enhancement]** **A shorter name in Start.** The Start menu and desktop shortcuts are now called *FATE Text Editor*, so the name fits on a Start tile instead of being cut off. Microsoft Store installs show the same name in Start. FATE's full name is unchanged everywhere else.
+- **[Enhancement]** **Larger, sharper toolbar icons.** The buttons above a document (Save, Split view, Diff, Export as PDF, Print, Settings) are a little bigger, and their icons are drawn bolder, so they stay crisp on scaled displays instead of looking blurry. The toolbar is no taller than before.
+- **[Enhancement]** **Microsoft Store updates arrive with each release.** New versions are now sent to the Microsoft Store automatically, so Store installs get them once Microsoft has certified the update, usually within a few days.
+
 ## v1.17.0
 - **[New]** **A new app icon you can read at a glance.** The old gilded badge squeezed a moon, stars, a book, the FATE name and scrollwork into one square, and at taskbar and Explorer size it was a gold smudge. The new icon is a navy tile with a gold rim and one bold gold F, and it stays clear even at its smallest. It's in the taskbar, Start menu, desktop shortcut, the Windows Apps list and Control Panel, the Microsoft Store, Linux app menus, and the home screen and About page. Windows may keep showing the old icon on a pinned taskbar shortcut until you unpin and pin FATE again.
 - **[Enhancement]** **`.md` is one file type among many.** FATE started as a Markdown viewer, so Markdown files had their own "Default for .md" badge in the status bar and their own block in Settings → Windows. The badge is gone, and Settings → Windows now opens on *All supported file types*, where `.md` is counted with the other 83 types and **Choose in Windows** sets any of them. Which app opens your `.md` files doesn't change.
