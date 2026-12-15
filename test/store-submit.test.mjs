@@ -59,6 +59,8 @@ function fakeStore({ overrides = {}, statuses = ['CommitStarted', 'PreProcessing
         return json(201, lastPublished());
       case 'PUT https://blob.test/sub':
         return new Response(null, { status: 201 });
+      case `GET /applications/${APP}/submissions/1152921504000000001`:
+        return json(200, lastPublished());
       case `PUT /applications/${APP}/submissions/1152921504000000001`:
         return json(200, JSON.parse(init.body));
       case `POST /applications/${APP}/submissions/1152921504000000001/commit`:
@@ -170,6 +172,48 @@ test('throttling and server errors are retried', async () => {
   });
   await run(store);
   assert.equal(n, 3);
+});
+
+test('a create whose answer is lost carries on with the submission Partner Center made, not a second POST', async () => {
+  let created = false;
+  const store = fakeStore({
+    overrides: {
+      [`POST /applications/${APP}/submissions`]: () => {
+        created = true;
+        return new Response('gateway timeout', { status: 504 });
+      },
+      [`GET /applications/${APP}`]: () =>
+        new Response(JSON.stringify({ id: APP, pendingApplicationSubmission: created ? { id: '1152921504000000001' } : null }), { status: 200 }),
+    },
+  });
+  const result = await run(store);
+  assert.equal(result.submissionId, '1152921504000000001');
+  assert.equal(store.keys().filter((k) => k === `POST /applications/${APP}/submissions`).length, 1);
+  assert.deepEqual(store.keys().slice(2, 6), [
+    `POST /applications/${APP}/submissions`,
+    `GET /applications/${APP}`,
+    `GET /applications/${APP}/submissions/1152921504000000001`,
+    'PUT https://blob.test/sub',
+  ]);
+});
+
+test('a create that failed without making anything is retried', async () => {
+  let n = 0;
+  const store = fakeStore({
+    overrides: {
+      [`POST /applications/${APP}/submissions`]: () =>
+        ++n < 2 ? new Response('busy', { status: 503 }) : new Response(JSON.stringify(lastPublished()), { status: 201 }),
+    },
+  });
+  await run(store);
+  assert.equal(n, 2);
+});
+
+test('a create refused with 409 and nothing pending stops without retrying', async () => {
+  const store = fakeStore({ overrides: { [`POST /applications/${APP}/submissions`]: new Response('conflict', { status: 409 }) } });
+  await assert.rejects(run(store), /Creating the submission failed: HTTP 409/);
+  assert.equal(store.keys().filter((k) => k === `POST /applications/${APP}/submissions`).length, 1);
+  assert.ok(!store.keys().some((k) => k.startsWith('DELETE')));
 });
 
 test('a bad sign-in is a clear error', async () => {

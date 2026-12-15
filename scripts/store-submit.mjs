@@ -158,11 +158,33 @@ export async function submit({
     );
   }
 
-  // 3. New submission.
-  const created = await (await expectOk(
-    await request(api('/submissions'), { method: 'POST', headers: auth }, 'Creating the submission'),
-    'Creating the submission',
-  )).json();
+  // 3. New submission. Not retried blindly like the other calls: Partner Center may have created it
+  // even though the answer was lost (a dropped connection, a 5xx, a 409 on the replay), and a
+  // second POST would then fail and leave that draft behind with no id to delete it by. So after
+  // any such failure, re-read the app: a pending submission there now, when step 2 found none, is
+  // the one this POST made, and the run carries on with it (and deletes it if a later step fails).
+  async function createSubmission() {
+    for (let attempt = 1; ; attempt++) {
+      let res = null;
+      let failure;
+      try {
+        res = await fetchImpl(api('/submissions'), { method: 'POST', headers: auth });
+      } catch (err) {
+        failure = err.message;
+      }
+      if (res?.ok) return res.json();
+      if (res && res.status !== 409 && res.status !== 429 && res.status < 500) await expectOk(res, 'Creating the submission');
+      failure ??= `HTTP ${res.status} ${(await res.text().catch(() => '')).slice(0, 2000)}`;
+      const made = (await getJson('', 'Reading the app')).pendingApplicationSubmission?.id;
+      if (made) {
+        log(`Creating the submission returned ${failure.split('\n')[0]}, but Partner Center has one now (${made}); carrying on with it.`);
+        return getJson(`/submissions/${made}`, 'Reading the new submission');
+      }
+      if (res?.status === 409 || attempt >= 4) throw new StoreError(`Creating the submission failed: ${failure}`);
+      await sleep(5_000 * attempt);
+    }
+  }
+  const created = await createSubmission();
   const subId = created.id;
   if (!subId || !created.fileUploadUrl) throw new StoreError('Partner Center returned a submission without an id or upload URL.');
   mask(created.fileUploadUrl);
