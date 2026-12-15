@@ -1,4 +1,5 @@
-// scripts/appx-manifest.cjs: the Store manifest gets FATE's file types, and its ampersands escaped.
+// scripts/appx-manifest.cjs: the Store manifest gets FATE's file types, its short Start name, and its
+// ampersands escaped.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -14,11 +15,16 @@ const generated = `<?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
    xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10">
   <Properties>
+    <DisplayName>FATE - Formatted Article and Text Editor</DisplayName>
     <Description>FATE (Formatted Article & Text Editor) is a free editor</Description>
   </Properties>
   <Applications>
     <Application Id="FATEMarkdownViewer" Executable="app\\FATE.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="FATE" Description="Formatted Article &amp; Text Editor &#38; more"/>
+      <uap:VisualElements
+       BackgroundColor="#0b1026"
+       DisplayName="FATE - Formatted Article and Text Editor"
+       Square150x150Logo="assets\\Square150x150Logo.png"
+       Description="Formatted Article &amp; Text Editor &#38; more"/>
       <Extensions>
           <uap:Extension Category="windows.fileTypeAssociation">
             <uap:FileTypeAssociation Name="md">
@@ -92,4 +98,19 @@ test('the hook rewrites a manifest file in place', () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('Start shows the short name; the package keeps the Store listing\'s name', () => {
+  const xml = appx.transformManifest(generated, nsh);
+  assert.match(xml, /<uap:VisualElements\b[^>]*\sDisplayName="FATE Text Editor"/);
+  assert.ok(xml.includes('<DisplayName>FATE - Formatted Article and Text Editor</DisplayName>'));
+  // The Store listing's name, untouched in package.json.
+  assert.equal(require('../package.json').build.appx.displayName, 'FATE - Formatted Article and Text Editor');
+});
+
+test('setStartName refuses a manifest without exactly one VisualElements DisplayName', () => {
+  assert.throws(() => appx.setStartName('<Package></Package>', 'x'), /found 0/);
+  const twice = generated.replace('</Applications>', '<uap:VisualElements DisplayName="y"/></Applications>');
+  assert.throws(() => appx.setStartName(twice, 'x'), /found 2/);
+  assert.match(appx.setStartName(generated, 'A & "B"'), /DisplayName="A &amp; &quot;B&quot;"/);
 });

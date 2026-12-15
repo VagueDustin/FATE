@@ -1,6 +1,6 @@
 /**
  * appx-manifest.cjs: electron-builder's appxManifestCreated hook (package.json
- * build.appxManifestCreated). Two edits to the generated AppxManifest.xml before makeappx packs it.
+ * build.appxManifestCreated). Three edits to the generated AppxManifest.xml before makeappx packs it.
  *
  * 1. File types for the Microsoft Store package. electron-builder writes one
  *    uap:FileTypeAssociation per entry in build.fileAssociations, and that list is shared with the
@@ -21,10 +21,21 @@
  *    makeappx fails with "0x80080204 - The package manifest is not valid" and no Store package is
  *    built. Entity references that are already escaped (&amp;, &#38;, &#x26;) are left alone.
  *
+ * 3. The name Start shows. uap:VisualElements DisplayName is the name in Start and its tiles;
+ *    electron-builder fills it from build.appx.displayName, the Store listing's name ("FATE -
+ *    Formatted Article and Text Editor"), which Start cuts off. It becomes START_NAME, the same name
+ *    the NSIS shortcuts carry (build.nsis.shortcutName). Only that attribute changes: the package's
+ *    own <Properties><DisplayName> stays the listing's name. START_NAME is a name reserved for FATE
+ *    in Partner Center (Manage app names), as the Store requires of the names a package shows;
+ *    reserve a new one there before changing it.
+ *
  * The functions below are pure and exported for test/appx-manifest.test.cjs.
  */
 const fs = require('node:fs');
 const path = require('node:path');
+
+/** The app's name in Start. Reserved for FATE in Partner Center; see 3 above. */
+const START_NAME = 'FATE Text Editor';
 
 /** Never associated, whatever the installer list says. Mirrors PROTECTED_EXTENSIONS in main.cjs. */
 const PROTECTED_EXTENSIONS = ['bat', 'cmd'];
@@ -102,8 +113,19 @@ function addFileTypeAssociations(xml, types) {
   return xml.replace('</Application>', `<Extensions>${blocks}</Extensions>\n    </Application>`);
 }
 
+/**
+ * Set the DisplayName attribute of the one uap:VisualElements element. Throws when there is not
+ * exactly one, rather than shipping a package that quietly keeps the long name.
+ */
+function setStartName(xml, name) {
+  const re = /(<uap:VisualElements\b[^>]*?\sDisplayName=")[^"]*(")/g;
+  const found = xml.match(re)?.length ?? 0;
+  if (found !== 1) throw new Error(`AppxManifest.xml: expected one uap:VisualElements DisplayName, found ${found}`);
+  return xml.replace(re, (_, before, after) => `${before}${escapeXmlText(name).replace(/"/g, '&quot;')}${after}`);
+}
+
 function transformManifest(xml, nsh) {
-  return escapeBareAmpersands(addFileTypeAssociations(xml, storeFileTypes(nsh)));
+  return escapeBareAmpersands(setStartName(addFileTypeAssociations(xml, storeFileTypes(nsh)), START_NAME));
 }
 
 module.exports = function appxManifestCreated(manifestPath) {
@@ -114,11 +136,13 @@ module.exports = function appxManifestCreated(manifestPath) {
 };
 
 Object.assign(module.exports, {
+  START_NAME,
   PROTECTED_EXTENSIONS,
   MARKDOWN_TYPES,
   escapeBareAmpersands,
   installerCodeTypes,
   storeFileTypes,
   addFileTypeAssociations,
+  setStartName,
   transformManifest,
 });
