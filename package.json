@@ -196,7 +196,7 @@
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
       "installerHeaderIcon": "build/icon.ico",
-      "shortcutName": "FATE - Formatted Article & Text Editor"
+      "shortcutName": "FATE Text Editor"
     },
     "appx": {
       "applicationId": "FATEMarkdownViewer",

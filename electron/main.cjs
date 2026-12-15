@@ -14,7 +14,7 @@ const appMenu = require('./appMenu.cjs');
 const { createSpellcheckController, resolveSpellcheckSetting } = require('./spellcheck.cjs');
 const { removeStaleTempFiles } = require('./tempCleanup.cjs');
 const { candidateFilePaths } = require('./launchArgs.cjs');
-const { shouldSelfRegister } = require('./windowsRegistration.cjs');
+const { shouldSelfRegister, appUserModelIdFor, isStalePinnedShortcut } = require('./windowsRegistration.cjs');
 
 /**
  * ProgId that electron-builder's NSIS installer actually registers for `.md`.
@@ -1144,6 +1144,45 @@ const isDev = process.env.NODE_ENV === 'development';
  *     skipped (AppX registry writes are virtualised anyway).
  */
 const isWindowsStore = process.windowsStore === true;
+
+/*
+ * The installed build's windows run under the installer shortcut's AppUserModelID, so Windows
+ * ties them to the Start-menu entry, and pinning a window pins that entry. Set before any window
+ * exists. See appUserModelIdFor in windowsRegistration.cjs for why, and for who is left alone.
+ */
+const appUserModelId = appUserModelIdFor({
+  platform: process.platform,
+  isPackaged: app.isPackaged,
+  isWindowsStore,
+  env: process.env,
+  argv: process.argv
+});
+if (appUserModelId) app.setAppUserModelId(appUserModelId);
+
+/*
+ * Delete the second Start-menu "FATE" that Windows made when a window was pinned under
+ * Electron's default ID (isStalePinnedShortcut). It lives in the user's own Start Menu\Programs,
+ * where no installer looks. Only "FATE*.lnk" there is read, and only an exact match is deleted;
+ * any failure leaves things as they are.
+ */
+function removeStalePinnedShortcuts() {
+  const dir = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs');
+  let names;
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!/^FATE\b.*\.lnk$/i.test(name)) continue;
+    const file = path.join(dir, name);
+    try {
+      if (isStalePinnedShortcut(shell.readShortcutLink(file))) fs.unlinkSync(file);
+    } catch {
+      // Unreadable or locked: leave it.
+    }
+  }
+}
 
 /**
  * Who delivers updates for THIS install.
@@ -2628,6 +2667,7 @@ app.whenReady().then(() => {
   }
 
   ensureWindowsRegistration();
+  if (appUserModelId) setImmediate(removeStalePinnedShortcuts);
 
   /*
    * Repair before the user can trip over it, on every launch rather than behind a stamp: the
