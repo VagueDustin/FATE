@@ -289,8 +289,8 @@ Releases are cut by the maintainer: bump the version, then
 `gh release create vX.Y.Z --title ... --notes ...`. That creates the tag, and two workflows build and
 publish everything from it. **Build Windows** (`.github/workflows/build-windows.yml`) builds the NSIS
 installer and the Microsoft Store `.appx`, attaches `FATE-Setup-X.Y.Z.exe`, its `.blockmap` (so updates
-download only the blocks that changed) and `latest.yml` to the release, and keeps the `.appx` on the run
-for the Store submission. **Build Linux** builds and attaches the AppImage, `.deb`, signed `.rpm` and
+download only the blocks that changed) and `latest.yml` to the release, then submits the `.appx` to the
+Microsoft Store, where it goes live once Microsoft certifies it (usually within three days). **Build Linux** builds and attaches the AppImage, `.deb`, signed `.rpm` and
 `.snap`; republishes the apt and dnf repositories; uploads the snap to the Snap Store; builds and lints
 the Flathub manifest; and installs `fate` from the live repositories in Debian and Fedora containers as
 a smoke test. The AppImage updates itself through `latest-linux.yml`, the same way the Windows installer
@@ -309,20 +309,25 @@ The workflows refuse to publish what they shouldn't:
   AUR's and Flathub's checksums. A release created with a locally built installer
   (`gh release create vX.Y.Z FATE-Setup-X.Y.Z.exe latest.yml ...`) still works: Build Windows leaves
   those files in place.
+- The Microsoft Store takes release versions only, never a prerelease. While an earlier submission is
+  still in certification, or a draft is open in Partner Center, the Store job stops without sending
+  anything: let it finish or delete it, then re-run the job.
 - The signing key is only ever loaded in Build Linux's publish job, which runs no npm and no
   third-party action, and only after it checks the key's fingerprint against the committed one.
 
 When a tag's run fails for a reason outside the code (a missing secret, a network error), use *Run
 workflow* and pick the tag under *Use workflow from → Tags*: it builds that tag's commit and publishes
 it. A fix to the code itself needs a new version. Add `force` only to replace files that are already on
-the release. *Run workflow* from a branch builds everything and attaches it to the run only (its `.rpm`
+the release, and `store` to submit to the Microsoft Store as well. *Run workflow* from a branch builds everything and attaches it to the run only (its `.rpm`
 is unsigned). Pushing a bare tag without a release makes Build Linux create a draft and attach the Linux
 files; publish the draft, then re-run the failed publish job (or *Run workflow* from the tag) to update
 the repositories.
 
 One-time setup, all in the repository: `scripts/setup-signing-key.sh` creates the
 `FATE_GPG_PRIVATE_KEY` secret, and `scripts/setup-snap-store-token.ps1` creates the
-`SNAPCRAFT_STORE_CREDENTIALS` secret through Canonical's snapcraft container. Replacing the signing key
+`SNAPCRAFT_STORE_CREDENTIALS` secret through Canonical's snapcraft container, and
+`scripts/setup-msstore-credentials.ps1` stores the Partner Center credentials (a Microsoft Entra
+application with the Manager role) for the Microsoft Store. Replacing the signing key
 is a rotation, not a re-run of that script: see [SECURITY.md](SECURITY.md#package-signing-key).
 
 ## Contributing

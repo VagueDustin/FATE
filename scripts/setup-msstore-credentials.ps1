@@ -1,15 +1,15 @@
 <#
 .SYNOPSIS
-  One-time setup: store the Microsoft Partner Center API credentials as GitHub Actions secrets, for
-  submitting each new .appx to the Microsoft Store from CI (msstore-cli).
+  One-time setup: store the Microsoft Partner Center API credentials as GitHub Actions secrets, so
+  Build Windows submits each release's .appx to the Microsoft Store.
 
 .DESCRIPTION
-  Prompts for the five values from Partner Center and stores them as repository secrets. Nothing
+  Prompts for the four values from Partner Center and stores them as repository secrets. Nothing
   is written to disk.
 
-  No workflow uses these secrets yet: Build Windows (.github/workflows/build-windows.yml) builds
-  the .appx and keeps it on the run, and the submission is made by hand in Partner Center. This
-  script prepares the credentials for a submission step; it does not add one.
+  The `store` job of Build Windows (.github/workflows/build-windows.yml) uses them on every release
+  tag: scripts/store-submit.mjs sends the .appx through the Partner Center submission API, and the
+  submission publishes once Microsoft certifies it. Without them the job is skipped with a notice.
 
   Works in Windows PowerShell 5.1 (the `powershell` command below) and in PowerShell 7.
 
@@ -17,11 +17,9 @@
 
     Tenant ID, Client ID, Client secret
         Partner Center -> Settings (gear) -> Account settings -> User management ->
-        Azure AD applications -> your CI application. The secret is shown ONCE when you create a
-        key; paste it here.
-    Seller ID
-        Partner Center -> Settings -> Account settings -> Organization profile -> Legal info
-        (also shown on the Azure AD applications page).
+        Microsoft Entra applications -> your CI application (Manager role). The secret is shown
+        ONCE when you create a key; paste it here. The tenant ID is also on Account settings ->
+        Tenants.
     Store ID
         Partner Center -> Apps and games -> FATE -> Product management -> Product identity,
         the "Store ID" that starts with 9N.
@@ -63,10 +61,8 @@ Write-Host ''
 $tenantId = Read-Guid 'Tenant ID'
 $clientId = Read-Guid 'Client ID (Application ID)'
 $secure   = Read-Host 'Client secret' -AsSecureString
-$sellerId = (Read-Host 'Seller ID (digits)').Trim()
 $storeId  = (Read-Host 'Store ID of FATE (starts with 9N)').Trim()
 
-if ($sellerId -notmatch '^\d+$') { throw 'Seller ID should be all digits.' }
 if ($storeId -notmatch '^9[A-Z0-9]{11}$') { throw 'Store ID should be 12 characters starting with 9, e.g. 9NBLGGH4R315.' }
 
 # ConvertFrom-SecureString -AsPlainText exists only in PowerShell 7; the BSTR round trip works in
@@ -88,13 +84,11 @@ gh secret set PARTNER_CENTER_CLIENT_ID     --repo $Repo --body $clientId
 if ($LASTEXITCODE -ne 0) { $failed += 'PARTNER_CENTER_CLIENT_ID' }
 $clientSecret | gh secret set PARTNER_CENTER_CLIENT_SECRET --repo $Repo
 if ($LASTEXITCODE -ne 0) { $failed += 'PARTNER_CENTER_CLIENT_SECRET' }
-gh secret set PARTNER_CENTER_SELLER_ID     --repo $Repo --body $sellerId
-if ($LASTEXITCODE -ne 0) { $failed += 'PARTNER_CENTER_SELLER_ID' }
 gh secret set MSSTORE_APP_ID               --repo $Repo --body $storeId
 if ($LASTEXITCODE -ne 0) { $failed += 'MSSTORE_APP_ID' }
 $clientSecret = $null
 if ($failed.Count -gt 0) { throw "gh could not store $($failed -join ', ') on $Repo. Run the script again." }
 
 Write-Host ''
-Write-Host "Stored PARTNER_CENTER_TENANT_ID, PARTNER_CENTER_CLIENT_ID, PARTNER_CENTER_CLIENT_SECRET, PARTNER_CENTER_SELLER_ID and MSSTORE_APP_ID on $Repo." -ForegroundColor Green
-Write-Host 'No workflow submits to the Microsoft Store yet. Until one does, upload the .appx from the Build Windows run in Partner Center.'
+Write-Host "Stored PARTNER_CENTER_TENANT_ID, PARTNER_CENTER_CLIENT_ID, PARTNER_CENTER_CLIENT_SECRET and MSSTORE_APP_ID on $Repo." -ForegroundColor Green
+Write-Host 'From the next release tag on, Build Windows submits the .appx to the Microsoft Store.'
