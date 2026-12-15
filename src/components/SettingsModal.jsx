@@ -885,39 +885,6 @@ function SettingsModal({
             {current === 'windows' && isWindows && (
               <>
                 <div className="setting-group">
-                  <span className="group-caption">Markdown default</span>
-                  <div className="setting-item setting-item-stacked">
-                    <div className="setting-label-block">
-                      <span className="setting-label">Default app for Markdown files</span>
-                      <span className="setting-hint">
-                        {defaultAppStatus.isDefault ? (
-                          <>
-                            <CheckCircle size={12} weight="fill" className="hint-ok" />
-                            {' '}FATE currently opens <code>.md</code> files. Manage opens Windows
-                            Settings if you want to change it.
-                          </>
-                        ) : (
-                          <>
-                            {defaultAppStatus.currentProgId
-                              ? <>Another app currently opens <code>.md</code> files. </>
-                              : <>No app is set for <code>.md</code> files yet. </>}
-                            Opens FATE&apos;s page in Windows Settings, where you pick FATE for{' '}
-                            <code>.md</code>. Windows requires you to confirm this itself.
-                          </>
-                        )}
-                      </span>
-                    </div>
-                    <button
-                      className={`btn ${defaultAppStatus.isDefault ? 'btn-secondary' : 'btn-primary'} btn-compact`}
-                      onClick={requestDefaultApp}
-                    >
-                      <ArrowSquareOut size={15} weight="bold" />
-                      {defaultAppStatus.isDefault ? 'Manage' : 'Set as default'}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="setting-group">
                   <span className="group-caption">All supported file types</span>
                   <div className="coverage-card">
                     <div className="coverage-numbers">
@@ -948,7 +915,7 @@ function SettingsModal({
                       handler at all; {coverage.otherApp?.length || 0} belong to another app.</>
                     )}{' '}
                     Windows only lets an application be <em>offered</em>; the confirmation itself has
-                    to happen in Windows Settings, one type at a time. <strong>Choose in Windows</strong>
+                    to happen in Windows Settings, one type at a time. <strong>Choose in Windows</strong>{' '}
                     opens FATE&apos;s page there with every supported type listed.
                   </p>
                   {coverage && coverage.repairable?.length > 0 && (
