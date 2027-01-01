@@ -262,7 +262,7 @@
     "katex": "0.18.10",
     "marked": "^18.4.1",
     "marked-katex-extension": "^5.1.13",
-    "mermaid": "^12.4.1",
+    "mermaid": "^13.0.0",
     "png-to-ico": "^3.0.2",
     "puppeteer-core": "^25.13.0",
     "react": "^19.3.1",
